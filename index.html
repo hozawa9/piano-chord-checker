@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ピアノコード判定</title>
+<meta name="claude:search" content="A real-time piano chord recognizer that listens through the microphone or an audio file and shows the chord name, slash bass, and the detected notes on a piano keyboard. Three modes trade speed for accuracy: quick, standard, and precise with ranked candidates. Installable as a PWA, like a chord finder or chord detector app.">
+<meta name="theme-color" content="#141416">
+<meta name="description" content="ピアノの音を聴いて、コード名をリアルタイムで表示します。">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+/* VOICE: a focused instrument tool, calm and legible from a music stand.
+   IDEA: the piano itself: black lacquer fallboard, ivory keys, the red felt strip under the lid.
+   PICTURE: the chord name, huge, sitting over a live 61-key keyboard that lights the notes it heard.
+   COLOUR and TYPE: ivory paper by day, lacquer black at night, felt red accent, bass in steel blue; Inter Tight for chord symbols, Noto Sans JP for words.
+   LAYOUT: one column up to 760px; stage first (chord, keyboard), then mode switch and controls, then history. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f0e6,#121214);--panel:light-dark(#fffdf8,#1b1b1f);--ink:light-dark(#18181b,#f1ede4);--soft:light-dark(#5d5a54,#a9a59c);--line:light-dark(#e2dccd,#2c2c32);--felt:light-dark(#b8102b,#ff5a6e);--feltbg:light-dark(#f8e3e3,#3a1a20);--bass:light-dark(#2457c5,#7aa5ff);--ivory:#fbf8f0;--ebony:#1a1a1c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:760px;margin:0 auto;padding:0 max(4vw,14px) 40px}
+button,input,select{font:inherit;color:inherit}
+button:focus-visible,input:focus-visible,label:focus-within{outline:2px solid var(--felt);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 0 10px;border-bottom:3px solid var(--felt)}
+.top h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.02em}
+.pill{font-size:13px;padding:4px 12px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--soft);white-space:nowrap}
+.pill.on{background:var(--feltbg);border-color:transparent;color:var(--felt)}
+.pill.on::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--felt);margin-right:6px;vertical-align:1px;animation:blink 1.2s ease-in-out infinite}
+@keyframes blink{50%{opacity:.25}}
+</style>
+<header class="top">
+  <h1>ピアノコード判定</h1>
+  <span class="pill" id="status" role="status">待機中</span>
+</header>
+
+<style>
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:18px;margin-top:16px;padding:18px clamp(14px,3vw,24px) 16px;overflow:hidden}
+.readout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px;min-height:118px}
+.chord{font-family:"Inter Tight",system-ui,sans-serif;font-weight:700;font-size:clamp(68px,17vw,128px);line-height:1;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:clip;transition:opacity .25s}
+.chord .q{font-size:.62em;font-weight:500;letter-spacing:0}
+.chord .sl{color:var(--bass);font-size:.62em}
+.chord.idle{color:var(--soft);font-size:clamp(28px,6vw,40px);font-weight:500;font-family:"Noto Sans JP",sans-serif;letter-spacing:0}
+.chord.dim{opacity:.35}
+.chord.pop{animation:pop .22s ease-out}
+@keyframes pop{from{transform:translateY(6px);opacity:.4}}
+.meta{text-align:right;font-size:14px;color:var(--soft);padding-bottom:8px;white-space:nowrap}
+.meta b{display:block;font-family:"Inter Tight",sans-serif;font-size:26px;color:var(--bass);font-weight:700;line-height:1.1}
+.meta b.ref{color:var(--soft)}
+.cands{margin:10px 0 2px;display:grid;gap:6px}
+.cand{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.2em;align-items:center;gap:10px;font-size:15px}
+.cand .n{font-family:"Inter Tight",sans-serif;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cand .b{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.cand .b i{display:block;height:100%;background:var(--felt);border-radius:4px;transition:width .2s}
+.cand .p{text-align:right;font-variant-numeric:tabular-nums;color:var(--soft)}
+.kbd{margin:16px -4px 0;display:block;width:calc(100% + 8px);height:auto}
+.kbd .w{fill:var(--ivory);stroke:#cfc8b8;stroke-width:1}
+.kbd .k{fill:var(--ebony)}
+.kbd .on{fill:var(--felt)}
+.kbd .bs{fill:var(--bass)}
+.kbd .c4{fill:#b9b2a2}
+.chroma{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:14px;height:74px;align-items:end}
+.chroma div{display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.chroma i{display:block;background:var(--line);border-radius:3px 3px 0 0;min-height:2px;transition:height .12s}
+.chroma .hit i{background:var(--felt)}
+.chroma span{font-size:11px;text-align:center;color:var(--soft);margin-top:4px;font-family:"Inter Tight",sans-serif}
+</style>
+<section class="stage" aria-label="判定結果">
+  <div class="readout">
+    <div class="chord idle" id="chord" aria-live="polite">マイクで開始を押してください</div>
+    <div class="meta" id="meta" hidden>ベース<b id="bass">–</b></div>
+  </div>
+  <div class="cands" id="cands" hidden></div>
+  <svg class="kbd" id="kbd" viewBox="0 0 720 96" role="img" aria-label="検出した音を示す鍵盤"></svg>
+  <div class="chroma" id="chroma" aria-hidden="true"></div>
+</section>
+
+<style>
+.modes{margin-top:18px}
+.cap{display:flex;justify-content:space-between;font-size:13px;color:var(--soft);margin:0 2px 6px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px}
+.seg label{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:56px;border-radius:10px;cursor:pointer;text-align:center;padding:6px 4px}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg strong{font-size:16px;font-weight:700}
+.seg small{font-size:12px;color:var(--soft)}
+.seg label:has(input:checked){background:var(--ink);color:var(--bg)}
+.seg label:has(input:checked) small{color:inherit;opacity:.75}
+.modeinfo{font-size:14px;color:var(--soft);margin:8px 2px 0;min-height:1.6em}
+</style>
+<section class="modes" aria-label="モード">
+  <div class="cap"><span>速さ優先</span><span>精度優先</span></div>
+  <div class="seg" role="radiogroup">
+    <label><input type="radio" name="mode" value="quick"><strong>クイック</strong><small>約60ms</small></label>
+    <label><input type="radio" name="mode" value="standard" checked><strong>標準</strong><small>約120ms</small></label>
+    <label><input type="radio" name="mode" value="precise"><strong>精密</strong><small>約400ms</small></label>
+  </div>
+  <p class="modeinfo" id="modeinfo"></p>
+</section>
+
+<style>
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin-top:14px}
+.go{min-height:56px;border:0;border-radius:14px;background:var(--felt);color:#fff;font-size:17px;font-weight:700;cursor:pointer}
+.go.stop{background:var(--ink);color:var(--bg)}
+.file{display:flex;align-items:center;justify-content:center;min-height:56px;padding:0 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:15px;white-space:nowrap}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.sens{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin-top:14px;font-size:14px;color:var(--soft)}
+.sens input{width:100%;accent-color:var(--felt);height:44px}
+.lvl{width:72px;height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.lvl i{display:block;height:100%;width:0;background:var(--soft);transition:width .08s}
+.lvl i.ok{background:var(--felt)}
+.msg{margin:12px 0 0;padding:12px 14px;border-radius:12px;background:var(--feltbg);color:var(--ink);font-size:14px}
+</style>
+<section aria-label="操作">
+  <div class="ctl">
+    <button class="go" id="go" type="button">マイクで開始</button>
+    <label class="file">録音で試す<input type="file" id="file" accept="audio/*"></label>
+  </div>
+  <div class="sens">
+    <label for="sens">感度</label>
+    <input type="range" id="sens" min="0" max="100" step="1" value="50">
+    <div class="lvl" title="入力レベル"><i id="lvl"></i></div>
+  </div>
+  <p class="msg" id="msg" hidden></p>
+</section>
+
+<style>
+.hist{margin-top:22px}
+.hist h2,.help h2{font-size:15px;font-weight:700;margin:0 0 8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;min-height:36px}
+.chips span{font-family:"Inter Tight",sans-serif;font-weight:700;font-size:16px;padding:5px 12px;border-radius:9px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.chips span:first-child{border-color:var(--felt);color:var(--felt)}
+.chips em{font-style:normal;color:var(--soft);font-size:14px;align-self:center}
+.help{margin-top:22px;border-top:1px solid var(--line);padding-top:14px;font-size:15px}
+.help details{padding:6px 0}
+.help summary{cursor:pointer;font-weight:500;min-height:32px}
+.help ul{margin:6px 0 0;padding-left:1.2em;color:var(--soft)}
+.inst{margin-top:10px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--felt);background:transparent;color:var(--felt);font-weight:700;cursor:pointer}
+</style>
+<section class="hist" aria-label="履歴">
+  <h2>最近のコード</h2>
+  <div class="chips" id="hist"><em>まだありません</em></div>
+</section>
+
+<section class="help">
+  <details>
+    <summary>うまく判定させるコツ</summary>
+    <ul>
+      <li>スマホはピアノから50cm〜1mほど離して置きます。</li>
+      <li>コードを変えるときはペダルを踏み替えると、前のコードが混ざりにくくなります。</li>
+      <li>入力レベルのバーが赤くならない場合は感度を上げ、雑音で反応する場合は下げます。</li>
+      <li>テンションコードや C6 と Am7 のような紛らわしいコードは、精密モードで候補を確認してください。</li>
+    </ul>
+  </details>
+  <details>
+    <summary>ホーム画面に追加する</summary>
+    <ul>
+      <li>Android の Chrome では、メニューの「ホーム画面に追加」または「アプリをインストール」を選びます。</li>
+      <li>iPhone の Safari では、共有ボタンから「ホーム画面に追加」を選びます。</li>
+      <li>一度開けば、オフラインでも動きます。</li>
+    </ul>
+    <button class="inst" id="install" type="button" hidden>アプリとしてインストール</button>
+  </details>
+</section>
+
+</div>
+<script src="chord-engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
